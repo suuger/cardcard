@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>Elemental Arena: Dual Mode</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --panel-bg: #1e1e2e;
+            --card-bg: #2d2d44;
+            --accent: #ff4757;
+            --player-mana: #2ed573;
+            --enemy-mana: #ff6b81;
+            --text: #ffffff;
+            --border: #444;
+            --rare-glow: 0 0 15px #ffd700;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text);
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        /* === 레이아웃 === */
+        #game-container { display: flex; width: 100%; height: 100%; position: relative; }
+
+        #board-area {
+            flex: 8;
+            display: flex;
+            flex-direction: column;
+            border-right: 2px solid var(--border);
+            padding: 10px;
+            background: radial-gradient(circle at center, #232333 0%, #121212 100%);
+        }
+
+        #sidebar {
+            flex: 2;
+            background-color: var(--panel-bg);
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            gap: 20px;
+            box-shadow: -5px 0 15px rgba(0,0,0,0.5);
+            min-width: 250px;
+            z-index: 10;
+        }
+
+        /* === 오버레이 (메뉴 & 턴 넘김) === */
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 1000;
+        }
+        .hidden { display: none !important; }
+
+        .title { font-size: 3rem; color: #ffd700; margin-bottom: 2rem; text-shadow: 0 0 20px #ff4757; }
+        
+        .menu-btn {
+            padding: 20px 40px; margin: 10px;
+            font-size: 1.5rem; font-weight: bold;
+            border: 2px solid #555; border-radius: 10px;
+            background: #2d2d44; color: white;
+            cursor: pointer; transition: 0.3s;
+            width: 300px;
+        }
+        .menu-btn:hover { background: var(--accent); transform: scale(1.05); border-color: white; }
+
+        #curtain-msg { font-size: 2rem; color: white; margin-bottom: 20px; }
+
+        /* === 보드 === */
+        .zone {
+            display: flex; justify-content: center; align-items: center;
+            gap: 12px; padding: 10px; border-radius: 10px;
+            position: relative; transition: background 0.3s;
+        }
+        .hand-zone { flex: 2; min-height: 140px; }
+        .field-zone { 
+            flex: 3; background: rgba(255, 255, 255, 0.03); 
+            border: 2px dashed rgba(255, 255, 255, 0.1); margin: 5px 0;
+        }
+        .divider { height: 2px; background: rgba(255,255,255,0.1); margin: 5px 0; }
+
+        /* === 카드 === */
+        .card {
+            width: 100px; height: 145px;
+            background-color: var(--card-bg);
+            border: 2px solid #555; border-radius: 8px;
+            display: flex; flex-direction: column;
+            position: relative; cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+        .card:hover { transform: translateY(-15px) scale(1.05); z-index: 100; box-shadow: 0 10px 20px rgba(0,0,0,0.5); }
+        .card.selected { border-color: var(--player-mana); box-shadow: 0 0 15px var(--player-mana); transform: translateY(-15px); }
+        .card.targetable { border-color: var(--accent); box-shadow: 0 0 15px var(--accent); cursor: crosshair; }
+        
+        /* 2인용 모드: 상단 플레이어 카드 회전 */
+        .rotated { transform: rotate(180deg); }
+        .rotated:hover { transform: rotate(180deg) scale(1.05) translateY(15px); }
+        .rotated.selected { transform: rotate(180deg) translateY(15px); }
+
+        /* 카드 뒷면 */
+        .card-back {
+            background: repeating-linear-gradient(45deg, #222, #222 10px, #333 10px, #333 20px);
+            border-color: #555;
+        }
+
+        /* 뱃지 */
+        .keyword-badge {
+            position: absolute; top: 30px; right: 2px;
+            font-size: 10px; background: rgba(0,0,0,0.7);
+            color: #fff; padding: 1px 4px; border-radius: 4px;
+        }
+
+        .card-cost {
+            position: absolute; top: 4px; left: 4px;
+            background: #2ed573; color: #000;
+            width: 24px; height: 24px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: bold; font-size: 14px; z-index: 2;
+        }
+        .card-name {
+            font-size: 11px; text-align: center; padding: 4px 18px 0 4px; 
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            font-weight: bold; color: #ddd; height: 20px;
+        }
+        .card-image {
+            flex: 1; display: flex; align-items: center; justify-content: center;
+            font-size: 36px; background: rgba(0,0,0,0.2); margin: 2px; border-radius: 4px;
+        }
+        .card-stats {
+            display: flex; justify-content: space-between; padding: 4px 8px;
+            background: rgba(0,0,0,0.4); font-weight: bold; font-size: 14px;
+        }
+        .stat-atk { color: #ff6b6b; } .stat-hp { color: #4ecdc4; }
+        .card-desc {
+            font-size: 9px; text-align: center; color: #aaa; padding: 2px 4px;
+            background: rgba(0,0,0,0.2); height: 25px; line-height: 11px;
+            display: flex; align-items: center; justify-content: center;
+        }
+
+        /* === UI 패널 === */
+        .profile-box {
+            background: rgba(255,255,255,0.05); padding: 15px; border-radius: 8px;
+            border-left: 4px solid #555;
+        }
+        .profile-enemy { border-color: var(--enemy-mana); }
+        .profile-player { border-color: var(--player-mana); }
+        .active-turn { box-shadow: 0 0 10px var(--accent); background: rgba(255, 71, 87, 0.1); }
+
+        .stat-row { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 14px; }
+        .hp-bar { height: 8px; background: #333; border-radius: 4px; overflow: hidden; margin-top: 5px; }
+        .hp-fill { height: 100%; background: #ff4757; transition: width 0.3s; }
+
+        #turn-btn {
+            width: 100%; padding: 15px; font-size: 18px; font-weight: bold;
+            background: linear-gradient(45deg, #2ed573, #1abc9c);
+            border: none; border-radius: 8px; color: white; cursor: pointer;
+        }
+        #turn-btn:disabled { background: #555; cursor: not-allowed; }
+
+        #log-container {
+            flex: 1; background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px;
+            overflow-y: auto; font-size: 12px; font-family: monospace; border: 1px solid #333;
+        }
+        .log-msg { margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 2px; }
+        .log-msg.turn { color: #ffd700; font-weight: bold; margin-top: 8px; }
+        .sleeping { filter: grayscale(0.8) brightness(0.7); cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+    <div id="menu-overlay" class="overlay">
+        <div class="title">⚔️ Elemental Arena</div>
+        <button class="menu-btn" onclick="startGame('ai')">👤 혼자 하기 (vs AI)</button>
+        <button class="menu-btn" onclick="startGame('pvp')">👥 둘이 하기 (Local 2P)</button>
+    </div>
+
+    <div id="turn-overlay" class="overlay hidden">
+        <div id="curtain-msg">다음 플레이어에게 기기를 넘겨주세요.</div>
+        <button class="menu-btn" onclick="revealTurn()">준비 완료 (카드 확인)</button>
+    </div>
+
+    <div id="game-container">
+        <div id="board-area">
+            <div class="zone hand-zone" id="enemy-hand"></div>
+            <div class="zone field-zone" id="enemy-field"></div>
+            
+            <div class="divider"></div>
+            
+            <div class="zone field-zone" id="player-field"></div>
+            <div class="zone hand-zone" id="player-hand"></div>
+        </div>
+
+        <div id="sidebar">
+            <h3 style="margin: 0; text-align: center; color: #ffd700;">Game Status</h3>
+            
+            <div id="profile-enemy" class="profile-box profile-enemy">
+                <div class="stat-row">
+                    <span id="label-enemy">😈 적 (AI)</span>
+                    <span id="enemy-hp-text">30/30</span>
+                </div>
+                <div class="hp-bar"><div class="hp-fill" id="enemy-hp-bar" style="width: 100%;"></div></div>
+                <div class="stat-row" style="margin-top:8px">
+                    <span>💎 마나</span>
+                    <span id="enemy-mana-text">0</span>
+                </div>
+            </div>
+
+            <div id="log-container"></div>
+
+            <div id="profile-player" class="profile-box profile-player">
+                <div class="stat-row">
+                    <span id="label-player">🦸 나 (P1)</span>
+                    <span id="player-hp-text">30/30</span>
+                </div>
+                <div class="hp-bar"><div class="hp-fill" id="player-hp-bar" style="width: 100%;"></div></div>
+                <div class="stat-row" style="margin-top:8px">
+                    <span>💎 마나</span>
+                    <span id="player-mana-text">1/1</span>
+                </div>
+            </div>
+
+            <button id="turn-btn" onclick="clickEndTurn()">턴 종료</button>
+        </div>
+    </div>
+
+    <script>
+        // === 카드 데이터베이스 (기존 카드 + 신규 추가) ===
+        const CARD_DB = [
+            // --- [기존 오리지널 카드 유지] ---
+            { id: 1, name: "슬라임", cost: 1, type: "unit", atk: 1, hp: 2, emoji: "💧", grade: 'common' },
+            { id: 2, name: "허수아비", cost: 1, type: "unit", atk: 0, hp: 4, ability: 'taunt', emoji: "🌾", grade: 'common', desc: "🛡️도발" },
+            { id: 3, name: "정찰박쥐", cost: 1, type: "unit", atk: 2, hp: 1, emoji: "🦇", grade: 'common' },
+            { id: 4, name: "해골 전사", cost: 2, type: "unit", atk: 2, hp: 3, emoji: "💀", grade: 'common' },
+            { id: 5, name: "늑대", cost: 2, type: "unit", atk: 3, hp: 2, ability: 'rush', emoji: "🐺", grade: 'common', desc: "⚡속공" },
+            { id: 6, name: "돌 벽", cost: 3, type: "unit", atk: 0, hp: 7, ability: 'taunt', emoji: "🧱", grade: 'common', desc: "🛡️도발" },
+            { id: 7, name: "그리핀", cost: 4, type: "unit", atk: 3, hp: 4, emoji: "🦅", grade: 'rare' },
+            { id: 8, name: "암살자", cost: 3, type: "unit", atk: 5, hp: 1, ability: 'stealth', emoji: "🥷", grade: 'rare', desc: "👻은신" },
+            { id: 10, name: "중갑 기사", cost: 5, type: "unit", atk: 3, hp: 6, ability: 'taunt', emoji: "🛡️", grade: 'rare', desc: "🛡️도발" },
+            { id: 14, name: "레드 드래곤", cost: 7, type: "unit", atk: 8, hp: 8, emoji: "🐲", grade: 'legendary' },
+            { id: 21, name: "강철 검", cost: 2, type: "item", effect: { atk: 3, hp: 0 }, emoji: "🗡️", desc: "+3 공격력" },
+            { id: 24, name: "지혜의 서", cost: 1, type: "item", effect: { atk: 0, hp: 0 }, special: 'draw', emoji: "📘", desc: "카드 1장 뽑기", grade: 'rare' },
+
+            // --- [새로 추가된 특색있는 유닛] ---
+            { id: 101, name: "살인벌", cost: 1, type: "unit", atk: 1, hp: 1, ability: 'rush', emoji: "🐝", grade: 'rare', desc: "⚡속공" },
+            { id: 102, name: "철갑 거북", cost: 2, type: "unit", atk: 1, hp: 5, ability: 'taunt', emoji: "🐢", grade: 'rare', desc: "🛡️도발" },
+            { id: 103, name: "광전사", cost: 3, type: "unit", atk: 4, hp: 2, emoji: "🪓", grade: 'rare' },
+            { id: 104, name: "마그마 정령", cost: 4, type: "unit", atk: 4, hp: 3, emoji: "🔥", grade: 'rare' },
+            { id: 105, name: "저격수", cost: 5, type: "unit", atk: 6, hp: 3, emoji: "🏹", grade: 'rare' },
+            { id: 106, name: "거대 골렘", cost: 7, type: "unit", atk: 4, hp: 10, ability: 'taunt', emoji: "🗿", grade: 'legendary', desc: "🛡️도발" },
+            { id: 107, name: "유령 용", cost: 6, type: "unit", atk: 7, hp: 5, ability: 'stealth', emoji: "👻", grade: 'legendary', desc: "👻은신" },
+
+            // --- [새로 추가된 특색있는 아이템] ---
+            { id: 201, name: "마나 수정", cost: 0, type: "item", effect: { atk: 1, hp: 1 }, emoji: "💎", desc: "비용 0의 강화/⚔️+1 / ♥+1", grade: 'rare' },
+            { id: 202, name: "나무 방패", cost: 2, type: "item", effect: { atk: 0, hp: 4 }, emoji: "🪵", desc: "♥+4 " },
+            { id: 203, name: "보물 지도", cost: 2, type: "item", effect: { atk: 0, hp: 2 }, special: 'draw', emoji: "🗺️", desc: "1장 드로우/ ♥+2" },
+            { id: 204, name: "전설의 창", cost: 4, type: "item", effect: { atk: 5, hp: 0 }, emoji: "🔱", desc: "강력한 무기/⚔️+5 ", grade: 'legendary' },
+            { id: 205, name: "왕의 축복", cost: 5, type: "item", effect: { atk: 4, hp: 4 }, emoji: "👑", desc: "⚔️+4 / ♥+4", grade: 'legendary' }
+        ];
+
+        // === 상태 관리 ===
+        const MAX_HP = 30;
+        const START_HAND = 4;
+        const MAX_MANA = 10;
+
+        let state = {
+            mode: 'menu', // 'menu', 'ai', 'pvp'
+            player: { hp: MAX_HP, maxHp: MAX_HP, maxMana: 1, mana: 1, hand: [], field: [], awakened: false },
+            enemy: { hp: MAX_HP, maxHp: MAX_HP, maxMana: 1, mana: 1, hand: [], field: [], awakened: false },
+            turn: 'player', // 'player' or 'enemy'
+            selectedHandIdx: null, 
+            selectedFieldIdx: null,
+            gameOver: false,
+            isTransitioning: false
+        };
+
+        // === 1. 게임 시작 및 모드 설정 ===
+        function startGame(mode) {
+            state.mode = mode;
+            document.getElementById('menu-overlay').classList.add('hidden');
+            
+            // 라벨 설정
+            if(mode === 'pvp') {
+                document.getElementById('label-player').innerText = "👇 P1 (나)";
+                document.getElementById('label-enemy').innerText = "👆 P2 (상대)";
+            }
+
+            log(`🎮 게임 모드: ${mode === 'ai' ? '싱글 (vs AI)' : '로컬 2인용'} 시작!`, 'turn');
+            
+            // 초기 카드 드로우
+            for(let i=0; i<START_HAND; i++) {
+                drawCard('player');
+                drawCard('enemy');
+            }
+            render();
+        }
+
+        // === 2. 턴 넘김 로직 (가림막 기능 포함) ===
+        function clickEndTurn() {
+            if (state.gameOver) return;
+
+            // PvP일 경우: 가림막 활성화
+            if (state.mode === 'pvp') {
+                const nextPlayer = state.turn === 'player' ? 'enemy' : 'player';
+                const nextName = nextPlayer === 'player' ? "Player 1" : "Player 2";
+                
+                document.getElementById('curtain-msg').innerText = `${nextName}의 차례입니다.`;
+                document.getElementById('turn-overlay').classList.remove('hidden');
+                
+                // 실제로 턴 넘기기
+                endTurnLogic();
+            } else {
+                // AI일 경우: 바로 턴 넘김 및 AI 로직 실행
+                endTurnLogic();
+                if(state.turn === 'enemy') setTimeout(aiTurnLogic, 1000);
+            }
+        }
+
+        // 가림막 걷기 (준비 완료 버튼)
+        function revealTurn() {
+            document.getElementById('turn-overlay').classList.add('hidden');
+            render(); // 화면 갱신 (이제 내 패가 보임)
+        }
+
+        function endTurnLogic() {
+            const current = state.turn;
+            const next = current === 'player' ? 'enemy' : 'player';
+            
+            state.turn = next;
+            state.selectedHandIdx = null;
+            state.selectedFieldIdx = null;
+
+            // 다음 턴 플레이어 자원 회복
+            if (state[next].maxMana < MAX_MANA) state[next].maxMana++;
+            state[next].mana = state[next].maxMana;
+            
+            drawCard(next);
+            
+            // 유닛 소환 후유증 해제
+            state[next].field.forEach(u => u.isSleeping = false);
+
+            log(`🔄 ${next === 'player' ? 'P1' : 'P2'} 턴 시작!`, 'turn');
+
+            // === [여기 추가!] 턴 시작 시 각성 체크 ===
+            checkAwakening(); 
+            // =====================================
+
+            render();
+        }
+
+        // === 3. 플레이어 액션 (통합) ===
+        // side: 'player' or 'enemy' (누가 클릭했는지)
+        function handCardClick(side, idx) {
+            if (state.gameOver || state.isTransitioning) return;
+            // 내 턴이 아니면 클릭 불가
+            if (state.turn !== side) return;
+
+            if (state.selectedHandIdx === idx) state.selectedHandIdx = null;
+            else {
+                state.selectedHandIdx = idx;
+                state.selectedFieldIdx = null;
+            }
+            render();
+        }
+
+        function fieldAreaClick(side) {
+            if (state.gameOver || state.turn !== side || state.selectedHandIdx === null) return;
+            
+            const card = state[side].hand[state.selectedHandIdx];
+            if (card.type !== 'unit') return;
+
+            if (state[side].mana < card.cost) { log("🚫 마나가 부족합니다!"); return; }
+            if (state[side].field.length >= 7) { log("🚫 전장이 가득 찼습니다!"); return; }
+
+            state[side].mana -= card.cost;
+            state[side].hand.splice(state.selectedHandIdx, 1);
+            if(card.ability === 'rush') card.isSleeping = false;
+            
+            state[side].field.push(card);
+            log(`${side==='player'?'P1':'P2'}: [${card.name}] 소환!`);
+            state.selectedHandIdx = null;
+            render();
+        }
+
+        function unitClick(ownerSide, idx, e) {
+            e.stopPropagation();
+            if (state.gameOver) return;
+            const currentSide = state.turn;
+
+            // 1. 아군 유닛 클릭 (아이템 사용 or 공격자 선택)
+            if (ownerSide === currentSide) {
+                // 아이템 사용
+                if (state.selectedHandIdx !== null) {
+                    const card = state[currentSide].hand[state.selectedHandIdx];
+                    if (card.type === 'item') applyItem(currentSide, idx, card);
+                    return;
+                }
+                // 공격자 선택
+                const unit = state[currentSide].field[idx];
+                if (unit.isSleeping) { log("💤 소환 후유증!"); return; }
+                if (unit.currentAtk <= 0) { log("🚫 공격력 0"); return; }
+                
+                state.selectedFieldIdx = (state.selectedFieldIdx === idx) ? null : idx;
+                render();
+            } 
+            // 2. 적군 유닛 클릭 (공격 대상)
+            else {
+                if (state.selectedFieldIdx === null) return;
+                
+                // 도발/은신 체크
+                const target = state[ownerSide].field[idx];
+                const hasTaunt = state[ownerSide].field.some(u => u.ability === 'taunt');
+                
+                if (target.ability === 'stealth') { log("👻 은신 유닛 공격 불가!"); return; }
+                if (hasTaunt && target.ability !== 'taunt') { log("🛡️ 도발 유닛 먼저 처치!"); return; }
+
+                const attacker = state[currentSide].field[state.selectedFieldIdx];
+                resolveCombat(attacker, target, state[ownerSide].field);
+                state.selectedFieldIdx = null;
+                render();
+            }
+        }
+
+        function heroClick(ownerSide) {
+            if (state.gameOver) return;
+            const currentSide = state.turn;
+            
+            // 적 영웅 클릭 (공격)
+            if (ownerSide !== currentSide && state.selectedFieldIdx !== null) {
+                const hasTaunt = state[ownerSide].field.some(u => u.ability === 'taunt');
+                if (hasTaunt) { log("🛡️ 도발 유닛이 가로막고 있음!"); return; }
+
+                const attacker = state[currentSide].field[state.selectedFieldIdx];
+                attackHero(attacker, ownerSide);
+                state.selectedFieldIdx = null;
+                render();
+            }
+        }
+
+        // === 공통 로직 ===
+        function drawCard(who) {
+            if (state[who].hand.length >= 8) return;
+            const c = CARD_DB[Math.floor(Math.random() * CARD_DB.length)];
+            state[who].hand.push({ ...c, uid: Math.random(), isSleeping: true, currentHp: c.hp, currentAtk: c.atk });
+        }
+
+        function applyItem(side, targetIdx, card) {
+            if (state[side].mana < card.cost) { log("부족한 마나!"); return; }
+            
+            const target = state[side].field[targetIdx];
+            target.currentAtk += card.effect.atk;
+            target.currentHp += card.effect.hp;
+            
+            if(card.special === 'draw') drawCard(side);
+            
+            state[side].mana -= card.cost;
+            state[side].hand.splice(state.selectedHandIdx, 1);
+            state.selectedHandIdx = null;
+            render();
+        }
+
+        function resolveCombat(attacker, defender, defField) {
+            log(`⚔️ [${attacker.name}] -> [${defender.name}] 공격!`);
+            defender.currentHp -= attacker.currentAtk;
+            attacker.isSleeping = true;
+            if(attacker.ability === 'stealth') attacker.ability = null; // 은신 해제
+
+            if (defender.currentHp <= 0) {
+                defField.splice(defField.indexOf(defender), 1);
+                log(`💥 [${defender.name}] 파괴됨!`);
+            }
+        }
+
+        function attackHero(attacker, side) {
+            state[side].hp -= attacker.currentAtk;
+            attacker.isSleeping = true;
+            if(attacker.ability === 'stealth') attacker.ability = null;
+            log(`🎯 [${attacker.name}]가 본체 공격! 피해 ${attacker.currentAtk}`);
+            if (state[side].hp <= 0) {
+                state.gameOver = true;
+                alert(`${side === 'player' ? 'P2' : 'P1'} 승리! 🏆`);
+                location.reload();
+            }
+        }
+
+        // === AI 로직 (싱글모드용) ===
+        function aiTurnLogic() {
+            if(state.gameOver || state.mode !== 'ai') return;
+            
+            // 1. 소환
+            const playable = state.enemy.hand.filter(c => c.type === 'unit' && c.cost <= state.enemy.mana);
+            if(playable.length > 0 && state.enemy.field.length < 7) {
+                playable.sort((a,b) => b.cost - a.cost);
+                const card = playable[0];
+                state.enemy.mana -= card.cost;
+                state.enemy.hand.splice(state.enemy.hand.indexOf(card), 1);
+                if(card.ability === 'rush') card.isSleeping = false;
+                state.enemy.field.push(card);
+                log(`🤖 AI: [${card.name}] 소환`);
+                render();
+                setTimeout(aiTurnLogic, 1000);
+                return;
+            }
+
+            // 2. 공격
+            const attackers = state.enemy.field.filter(u => !u.isSleeping && u.currentAtk > 0);
+            if(attackers.length > 0) {
+                const att = attackers[0];
+                const taunts = state.player.field.filter(u => u.ability === 'taunt');
+                
+                if(taunts.length > 0) resolveCombat(att, taunts[0], state.player.field);
+                else if(state.player.field.length > 0) resolveCombat(att, state.player.field[0], state.player.field);
+                else attackHero(att, 'player');
+                
+                render();
+                setTimeout(aiTurnLogic, 1000);
+                return;
+            }
+
+            endTurnLogic(); // AI 턴 종료
+        }
+
+        // === [신규] 위기 상황 각성 시스템 ===
+        // === [최종 업데이트] 위기 상황 각성 시스템 ===
+        function checkAwakening() {
+            const currentSide = state.turn;
+            const p = state[currentSide];
+            const enemySide = currentSide === 'player' ? 'enemy' : 'player';
+
+            // 발동 조건: 체력이 15 이하이고, 아직 각성하지 않았을 때
+            if (p.hp <= 15 && !p.awakened) {
+                p.awakened = true; // 각성 사용 처리 (게임당 1회)
+                
+                log(`⚡⚡ [각성 발동] ${currentSide === 'player' ? 'P1' : 'P2'}의 잠재력이 폭발합니다!`, 'turn');
+
+                // 효과 1: 적 유닛 중 (공격력+체력) 합이 가장 높은 적 즉시 처단
+                const enemies = state[enemySide].field;
+                if (enemies.length > 0) {
+                    let targetIdx = 0;
+                    let maxStat = -1;
+                    enemies.forEach((u, i) => {
+                        const stat = u.currentAtk + u.currentHp;
+                        if (stat > maxStat) { maxStat = stat; targetIdx = i; }
+                    });
+                    const deadUnit = enemies.splice(targetIdx, 1)[0];
+                    log(`💥 [각성] 적의 에이스 [${deadUnit.name}] 즉사!`);
+                }
+
+                // 효과 2: 최강 지원군 [수호 정령] 소환 (체력 15, 공격력 0, 도발)
+                if (p.field.length < 7) {
+                    const guardian = {
+                        id: 999,
+                        name: "수호 정령",
+                        cost: 0,
+                        type: "unit",
+                        currentAtk: 0,
+                        currentHp: 15,
+                        ability: 'taunt',
+                        emoji: "✨",
+                        grade: 'legendary',
+                        desc: "🛡️도발: 최강의 벽",
+                        isSleeping: false // 즉시 도발 적용
+                    };
+                    p.field.push(guardian);
+                    log(`✨ [각성] 최강 지원군 [수호 정령]이 나타나 당신을 보호합니다!`);
+                }
+
+                // 효과 3: 기존 아군 전체 +1/+1 및 카드 2장 드로우
+                p.field.forEach(u => {
+                    if (u.name !== "수호 정령") { // 수호 정령 제외 기존 유닛만 추가 버프
+                        u.currentAtk += 1;
+                        u.currentHp += 1;
+                    }
+                });
+                drawCard(currentSide);
+                drawCard(currentSide);
+                log(`🃏 [각성] 아군 강화 및 카드 2장 드로우 완료!`);
+
+                render(); // 화면 갱신
+            }
+        }
+
+        // === 렌더링 ===
+        function render() {
+            updateStats('player');
+            updateStats('enemy');
+            
+            // 턴 버튼 상태
+            const btn = document.getElementById('turn-btn');
+            if(state.mode === 'ai') {
+                btn.disabled = state.turn !== 'player';
+                btn.innerText = state.turn === 'player' ? "턴 종료" : "AI 진행 중...";
+            } else {
+                btn.disabled = false;
+                btn.innerText = `${state.turn === 'player' ? 'P1' : 'P2'} 턴 종료`;
+            }
+
+            // 프로필 하이라이트
+            document.getElementById('profile-player').className = `profile-box profile-player ${state.turn==='player'?'active-turn':''}`;
+            document.getElementById('profile-enemy').className = `profile-box profile-enemy ${state.turn==='enemy'?'active-turn':''}`;
+
+            renderHand('player');
+            renderHand('enemy');
+            renderField('player');
+            renderField('enemy');
+        }
+
+        function updateStats(who) {
+            document.getElementById(`${who}-hp-text`).innerText = `${state[who].hp}/${state[who].maxHp}`;
+            document.getElementById(`${who}-hp-bar`).style.width = `${Math.max(0, state[who].hp/MAX_HP*100)}%`;
+            document.getElementById(`${who}-mana-text`).innerText = `${state[who].mana}/${state[who].maxMana}`;
+        }
+
+        function renderHand(side) {
+            const el = document.getElementById(`${side}-hand`);
+            el.innerHTML = '';
+            
+            // PvP 모드에서는 내 턴이 아니면 카드를 뒷면으로 표시 (가림막 기능과 연계)
+            const isMyTurn = state.turn === side;
+            const showCards = state.mode === 'ai' ? (side === 'player') : isMyTurn;
+
+            state[side].hand.forEach((card, idx) => {
+                if(showCards) {
+                    const c = createCardEl(card);
+                    // P2 카드 회전
+                    if(side === 'enemy' && state.mode === 'pvp') c.classList.add('rotated');
+                    
+                    if(state.selectedHandIdx === idx) c.classList.add('selected');
+                    c.onclick = () => handCardClick(side, idx);
+                    el.appendChild(c);
+                } else {
+                    const c = document.createElement('div');
+                    c.className = 'card card-back';
+                    // P2 뒷면도 회전
+                    if(side === 'enemy' && state.mode === 'pvp') c.classList.add('rotated');
+                    el.appendChild(c);
+                }
+            });
+        }
+
+        function renderField(side) {
+            const el = document.getElementById(`${side}-field`);
+            el.innerHTML = '';
+            // 필드 빈 곳 클릭 -> 소환 or 본체 공격
+            el.onclick = () => {
+                if(state.turn === side) fieldAreaClick(side); // 소환
+                else heroClick(side); // 본체 공격
+            };
+
+            state[side].field.forEach((card, idx) => {
+                const c = createCardEl(card);
+                // P2 유닛 회전 (2인용일 때만)
+                if(side === 'enemy' && state.mode === 'pvp') c.classList.add('rotated');
+                
+                if(card.isSleeping) c.classList.add('sleeping');
+                if(card.ability === 'taunt') c.style.border = '3px solid #7f8c8d';
+                if(card.ability === 'stealth') c.style.opacity = '0.7';
+
+                // 타겟팅 표시
+                const currentSide = state.turn;
+                if (currentSide === side && state.selectedFieldIdx === idx) c.classList.add('selected'); // 공격자
+                
+                // 적 타겟 가능 여부
+                if (currentSide !== side && state.selectedFieldIdx !== null) {
+                    const hasTaunt = state[side].field.some(u => u.ability === 'taunt');
+                    if (card.ability !== 'stealth' && (!hasTaunt || card.ability === 'taunt')) {
+                        c.classList.add('targetable');
+                    }
+                }
+
+                c.onclick = (e) => unitClick(side, idx, e);
+                el.appendChild(c);
+            });
+        }
+
+        function createCardEl(card) {
+            const el = document.createElement('div');
+            el.className = `card ${card.grade || ''}`;
+            const badge = card.ability ? `<div class="keyword-badge">${card.ability.toUpperCase()}</div>` : '';
+            
+            el.innerHTML = `
+                <div class="card-cost">${card.cost}</div>
+                <div class="card-name">${card.name}</div>
+                <div class="card-image">${card.emoji}</div>
+                ${badge}
+                <div class="card-desc">${card.desc || ''}</div>
+                ${card.type === 'unit' ? `<div class="card-stats"><span class="stat-atk">⚔️${card.currentAtk}</span><span class="stat-hp">♥${card.currentHp}</span></div>` : ''}
+            `;
+            return el;
+        }
+
+        function log(msg) {
+            const box = document.getElementById('log-container');
+            const p = document.createElement('div');
+            p.className = 'log-msg';
+            p.innerText = msg;
+            box.appendChild(p);
+            box.scrollTop = box.scrollHeight;
+        }
+
+        // 초기 화면 렌더링 (빈 화면 뒤 메뉴)
+        render();
+
+    </script>
+</body>
+</html>
